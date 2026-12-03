@@ -30,6 +30,13 @@ data class DriverProfile(
     val balance: Long = 0L
 )
 
+data class EarningsSummary(
+    val dailySum: Long = 0L,
+    val weeklySum: Long = 0L,
+    val monthlySum: Long = 0L,
+    val dailyCount: Int = 0
+)
+
 data class TaxiOrder(
     val id: Int,
     val pickupAddress: String,

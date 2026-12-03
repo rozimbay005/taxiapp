@@ -6,12 +6,17 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import uz.rozimbay.taximeter.MainActivity
 import uz.rozimbay.taximeter.state.NotificationGuard
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 object OrderNotifier {
 
@@ -40,6 +45,75 @@ object OrderNotifier {
 
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
+        }
+    }
+
+    fun playPleasantOrderTone(context: Context) {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = if (uri != null) RingtoneManager.getRingtone(context, uri) else null
+            if (ringtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+                ringtone.play()
+                return
+            }
+        } catch (_: Exception) {
+        }
+
+        // Fallback: yumshoq C5 (523.25 Hz) -> E5 (659.25 Hz) -> G5 (783.99 Hz) akkord ohangi
+        playSoftChime()
+    }
+
+    private fun playSoftChime() {
+        val sampleRate = 22050
+        val notes = listOf(523.25 to 120, 659.25 to 120, 783.99 to 220)
+        val totalSamples = notes.sumOf { (sampleRate * it.second) / 1000 }
+        val pcm = ShortArray(totalSamples)
+
+        var offset = 0
+        for ((freq, durationMs) in notes) {
+            val count = (sampleRate * durationMs) / 1000
+            for (i in 0 until count) {
+                val t = i.toDouble() / sampleRate
+                // Yumshoq kirish va so'nish (envelope)
+                val fadeIn = (i / (sampleRate * 0.015)).coerceIn(0.0, 1.0)
+                val fadeOut = ((count - i) / (sampleRate * 0.04)).coerceIn(0.0, 1.0)
+                val env = fadeIn * fadeOut
+                val sample = sin(2.0 * PI * freq * t) * env * 0.35
+                if (offset + i < pcm.size) {
+                    pcm[offset + i] = (sample * Short.MAX_VALUE).toInt().toShort()
+                }
+            }
+            offset += count
+        }
+
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(pcm.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+
+            track.write(pcm, 0, pcm.size)
+            track.play()
+        } catch (_: Exception) {
         }
     }
 

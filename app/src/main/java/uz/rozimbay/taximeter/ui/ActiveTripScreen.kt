@@ -3,6 +3,9 @@ package uz.rozimbay.taximeter.ui
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -339,6 +342,22 @@ private fun LiveTripLeafletMap(
                         null
                     )
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    view?.evaluateJavascript("if(window.forceCanvas){window.forceCanvas();}", null)
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    view?.evaluateJavascript("if(window.forceCanvas){window.forceCanvas();}", null)
+                }
             }
 
             val html = """
@@ -368,7 +387,7 @@ private fun LiveTripLeafletMap(
                   <div id="map"></div>
                   <canvas id="fallbackCanvas"></canvas>
                   <div class="hud">
-                    <span id="statusText">Xarita yuklanmoqda...</span>
+                    <span id="statusText">Xarita faol</span>
                     <div class="legend">
                       <span><i class="dot" style="background:#38BDF8;"></i>GPS</span>
                       <span><i class="dot" style="background:#F59E0B;"></i>Mijoz</span>
@@ -460,6 +479,11 @@ private fun LiveTripLeafletMap(
                       ctx.fill();
                     }
 
+                    window.forceCanvas = function() {
+                      useCanvasFallback = true;
+                      renderCanvas();
+                    };
+
                     function initLeaflet() {
                       if (typeof L === 'undefined') {
                         useCanvasFallback = true;
@@ -469,9 +493,18 @@ private fun LiveTripLeafletMap(
                       try {
                         leafletMap = L.map('map', { zoomControl: false, attributionControl: false })
                           .setView([curState.dLat, curState.dLng], 15);
-                        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                        const layer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
                           maxZoom: 19
                         }).addTo(leafletMap);
+
+                        let tileErrors = 0;
+                        layer.on('tileerror', function() {
+                          tileErrors++;
+                          if (tileErrors >= 2 && !useCanvasFallback) {
+                            useCanvasFallback = true;
+                            renderCanvas();
+                          }
+                        });
 
                         driverMarker = L.circleMarker([curState.dLat, curState.dLng], {
                           radius: 8, color: '#0F172A', weight: 2, fillColor: '#38BDF8', fillOpacity: 1
@@ -490,7 +523,7 @@ private fun LiveTripLeafletMap(
                     }
 
                     window.refreshSize = function() {
-                      if (leafletMap) {
+                      if (leafletMap && !useCanvasFallback) {
                         leafletMap.invalidateSize();
                       } else if (useCanvasFallback) {
                         renderCanvas();
@@ -539,7 +572,7 @@ private fun LiveTripLeafletMap(
                 </html>
             """.trimIndent()
 
-            loadDataWithBaseURL("https://openstreetmap.org/", html, "text/html", "UTF-8", null)
+            loadDataWithBaseURL("https://cartodb.com/", html, "text/html", "UTF-8", null)
         }
     }
 

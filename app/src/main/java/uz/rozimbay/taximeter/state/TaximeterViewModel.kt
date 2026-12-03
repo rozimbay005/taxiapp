@@ -204,16 +204,8 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
     private fun playOrderAlertSound() {
         val state = _uiState.value
         if (!state.soundEnabled || !state.notificationsEnabled) return
-        viewModelScope.launch {
-            try {
-                val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
-                tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 450)
-                delay(550)
-                tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 450)
-                delay(600)
-                tone.release()
-            } catch (_: Exception) {
-            }
+        viewModelScope.launch(Dispatchers.Main) {
+            OrderNotifier.playPleasantOrderTone(getApplication())
         }
     }
 

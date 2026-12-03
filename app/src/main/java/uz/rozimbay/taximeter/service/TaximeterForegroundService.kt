@@ -122,6 +122,15 @@ class TaximeterForegroundService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
+        fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+            if (loc != null) {
+                lastLocation = loc
+                _liveState.update {
+                    it.copy(lastLat = loc.latitude, lastLng = loc.longitude)
+                }
+            }
+        }
+
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2500L)
             .setMinUpdateIntervalMillis(1500L)
             .setMinUpdateDistanceMeters(3f)

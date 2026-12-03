@@ -1,6 +1,8 @@
 package uz.rozimbay.taximeter.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,7 +47,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import uz.rozimbay.taximeter.model.AdminTariff
 import uz.rozimbay.taximeter.model.TaxiOrder
 import uz.rozimbay.taximeter.model.TripStage
-import java.util.Locale
 
 @Composable
 fun ActiveTripScreen(
@@ -255,7 +255,6 @@ fun ActiveTripScreen(
             )
         }
 
-        // Pastda ochiq turadigan bepul Leaflet xarita: borish yo'li va yurgan masofa chizig'i
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -317,36 +316,63 @@ private fun LiveTripLeafletMap(
     val context = LocalContext.current
     val webView = remember {
         WebView(context).apply {
+            setBackgroundColor(AndroidColor.parseColor("#0F172A"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.databaseEnabled = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) TaximeterPro/1.0"
             webViewClient = WebViewClient()
+            webChromeClient = WebChromeClient()
             loadDataWithBaseURL(
-                "https://rozimbay.uz/",
+                "https://openstreetmap.org/",
                 """
                 <!doctype html>
                 <html>
                 <head>
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+                  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
                   <style>
-                    html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#0B0F19; }
+                    html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#0F172A; }
+                    .info-bar {
+                      position:fixed; left:8px; bottom:8px; z-index:999;
+                      background:rgba(15,23,42,0.88); color:#E2E8F0;
+                      padding:5px 9px; border-radius:8px; font-family:monospace; font-size:11px;
+                      border:1px solid #334155;
+                    }
                   </style>
                 </head>
                 <body>
                   <div id="map"></div>
-                  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+                  <div id="coordsInfo" class="info-bar">GPS: $driverLat, $driverLng</div>
+                  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
                   <script>
-                    const map = L.map('map').setView([$driverLat, $driverLng], 15);
-                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                      maxZoom: 19
-                    }).addTo(map);
-                    const driverMarker = L.circleMarker([$driverLat, $driverLng], { radius: 7, color: '#38BDF8', fillColor: '#38BDF8', fillOpacity: 1 }).addTo(map);
-                    const pickupMarker = L.circleMarker([$pickupLat, $pickupLng], { radius: 7, color: '#F59E0B', fillColor: '#F59E0B', fillOpacity: 1 }).addTo(map);
-                    const approachLine = L.polyline([], { color: '#38BDF8', weight: 4, dashArray: '6,6' }).addTo(map);
-                    const drivenLine = L.polyline([], { color: '#10B981', weight: 5 }).addTo(map);
+                    let map = null, driverMarker = null, pickupMarker = null, approachLine = null, drivenLine = null;
+                    try {
+                      map = L.map('map', { zoomControl: false }).setView([$driverLat, $driverLng], 15);
+                      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                        maxZoom: 19
+                      }).addTo(map);
+                      driverMarker = L.circleMarker([$driverLat, $driverLng], {
+                        radius: 8, color: '#38BDF8', fillColor: '#38BDF8', fillOpacity: 1
+                      }).addTo(map);
+                      pickupMarker = L.circleMarker([$pickupLat, $pickupLng], {
+                        radius: 8, color: '#F59E0B', fillColor: '#F59E0B', fillOpacity: 1
+                      }).addTo(map);
+                      approachLine = L.polyline([], { color: '#38BDF8', weight: 4, dashArray: '6,6' }).addTo(map);
+                      drivenLine = L.polyline([], { color: '#10B981', weight: 5 }).addTo(map);
+                    } catch (e) {
+                      document.getElementById('coordsInfo').textContent = 'Xarita rejimi: ' + e.message;
+                    }
 
                     window.updateMapState = function(dLat, dLng, pLat, pLng, arrived, drivenArr) {
+                      const badge = document.getElementById('coordsInfo');
+                      if (badge) {
+                        badge.textContent = arrived
+                          ? ('Yurish chizig\'i: ' + dLat.toFixed(5) + ', ' + dLng.toFixed(5))
+                          : ('Borish: ' + dLat.toFixed(5) + ', ' + dLng.toFixed(5) + ' -> ' + pLat.toFixed(5) + ', ' + pLng.toFixed(5));
+                      }
+                      if (!map) return;
                       driverMarker.setLatLng([dLat, dLng]);
                       pickupMarker.setLatLng([pLat, pLng]);
                       if (!arrived) {

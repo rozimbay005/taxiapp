@@ -1,7 +1,6 @@
 package uz.rozimbay.taximeter.state
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -36,13 +35,5 @@ object NotificationGuard {
             }
         }
         context.startActivity(intent)
-    }
-
-    fun canShowRationale(activity: Activity): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            false
-        }
     }
 }

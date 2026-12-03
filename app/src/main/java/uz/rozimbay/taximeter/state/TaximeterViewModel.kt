@@ -1,6 +1,7 @@
 package uz.rozimbay.taximeter.state
 
 import android.app.Application
+import android.location.Location
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import org.json.JSONObject
 import uz.rozimbay.taximeter.model.AdminTariff
 import uz.rozimbay.taximeter.model.AppTab
 import uz.rozimbay.taximeter.model.DriverProfile
+import uz.rozimbay.taximeter.model.EarningsSummary
 import uz.rozimbay.taximeter.model.TaxiOrder
 import uz.rozimbay.taximeter.model.TripReceipt
 import uz.rozimbay.taximeter.model.TripStage
@@ -44,6 +46,7 @@ data class TaximeterUiState(
     val currentTab: AppTab = AppTab.ORDERS,
     val tariff: AdminTariff = AdminTariff(),
     val driver: DriverProfile = DriverProfile(),
+    val earnings: EarningsSummary = EarningsSummary(),
     val orders: List<TaxiOrder> = emptyList(),
     val completedOrders: List<TripReceipt> = emptyList(),
 
@@ -58,6 +61,9 @@ data class TaximeterUiState(
     val waitExtraSum: Long = 0L,
     val currentFareSum: Long = 0L,
     val lastReceipt: TripReceipt? = null,
+
+    val driverLat: Double? = null,
+    val driverLng: Double? = null,
 
     val showMyOrdersScreen: Boolean = false,
     val showPasswordDialog: Boolean = false,
@@ -92,6 +98,9 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 showMyOrdersScreen = if (tab != AppTab.PROFILE) false else it.showMyOrdersScreen
             )
         }
+        if (tab == AppTab.PROFILE && _uiState.value.isLoggedIn) {
+            viewModelScope.launch { fetchOrdersAndProfile(initialLoad = true) }
+        }
     }
 
     fun openMyOrders(open: Boolean) {
@@ -110,16 +119,47 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         distanceKm: Double,
         totalWaitSeconds: Int,
         waitExtraSum: Long,
-        currentFareSum: Long
+        currentFareSum: Long,
+        driverLat: Double? = null,
+        driverLng: Double? = null
     ) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val lat = driverLat ?: state.driverLat
+            val lng = driverLng ?: state.driverLng
+            val updatedOrders = if (lat != null && lng != null) {
+                recalculateOrderDistances(state.orders, lat, lng)
+            } else {
+                state.orders
+            }
+            state.copy(
                 distanceKm = distanceKm,
                 totalWaitSeconds = totalWaitSeconds,
                 waitExtraSum = waitExtraSum,
-                currentFareSum = currentFareSum
+                currentFareSum = currentFareSum,
+                driverLat = lat,
+                driverLng = lng,
+                orders = updatedOrders
             )
         }
+    }
+
+    private fun recalculateOrderDistances(
+        orders: List<TaxiOrder>,
+        driverLat: Double,
+        driverLng: Double
+    ): List<TaxiOrder> {
+        return orders.map { order ->
+            val results = FloatArray(1)
+            Location.distanceBetween(
+                driverLat,
+                driverLng,
+                order.pickupLat,
+                order.pickupLng,
+                results
+            )
+            val km = ((results[0] / 1000.0) * 1.25 * 10.0).roundToInt() / 10.0
+            order.copy(approxDistanceKm = km)
+        }.sortedBy { it.approxDistanceKm }
     }
 
     private fun playOrderAlertSound() {
@@ -232,7 +272,15 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
             if (!json.optBoolean("ok", false)) return
 
             val tariff = json.optJSONObject("tariff")?.let { parseTariff(it) } ?: _uiState.value.tariff
-            val orders = parseOrders(json.optJSONArray("orders") ?: JSONArray())
+            val parsedOrders = parseOrders(json.optJSONArray("orders") ?: JSONArray())
+            val dLat = _uiState.value.driverLat
+            val dLng = _uiState.value.driverLng
+            val orders = if (dLat != null && dLng != null) {
+                recalculateOrderDistances(parsedOrders, dLat, dLng)
+            } else {
+                parsedOrders
+            }
+
             val currentIds = orders.map { it.id }.toSet()
             val newOrders = orders.filter { it.id !in seenOrderIds }
             seenOrderIds = currentIds
@@ -253,6 +301,14 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
             val pStart = profileRaw.indexOf('{')
             val profileJson = JSONObject(if (pStart >= 0) profileRaw.substring(pStart) else profileRaw)
             val driver = profileJson.optJSONObject("driver")?.let { parseDriver(it) } ?: _uiState.value.driver
+            val earnings = profileJson.optJSONObject("earnings")?.let { eObj ->
+                EarningsSummary(
+                    dailySum = eObj.optLong("daily_sum", 0L),
+                    weeklySum = eObj.optLong("weekly_sum", 0L),
+                    monthlySum = eObj.optLong("monthly_sum", 0L),
+                    dailyCount = eObj.optInt("daily_count", 0)
+                )
+            } ?: _uiState.value.earnings
             val history = profileJson.optJSONArray("completed_orders")?.let { parseReceipts(it) }
                 ?: _uiState.value.completedOrders
 
@@ -261,6 +317,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                     tariff = tariff,
                     orders = orders,
                     driver = driver,
+                    earnings = earnings,
                     completedOrders = history
                 )
             }
@@ -463,7 +520,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         val receipt = TripReceipt(
             id = "CHK-${System.currentTimeMillis()}",
             orderId = order.id,
-            routeText = "${order.pickupAddress} -> ${order.dropoffAddress}",
+            routeText = order.pickupAddress,
             customerPhone = order.customerPhone,
             distanceKm = (state.distanceKm * 100.0).roundToInt() / 100.0,
             totalWaitSeconds = state.totalWaitSeconds,
@@ -477,6 +534,12 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
 
         val updatedHistory = listOf(receipt) + state.completedOrders
         val updatedBalance = max(0L, state.driver.balance - commission)
+        val updatedEarnings = state.earnings.copy(
+            dailySum = state.earnings.dailySum + totalFare,
+            weeklySum = state.earnings.weeklySum + totalFare,
+            monthlySum = state.earnings.monthlySum + totalFare,
+            dailyCount = state.earnings.dailyCount + 1
+        )
 
         _uiState.update {
             it.copy(
@@ -491,6 +554,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 currentFareSum = 0L,
                 lastReceipt = receipt,
                 completedOrders = updatedHistory,
+                earnings = updatedEarnings,
                 driver = it.driver.copy(balance = updatedBalance),
                 currentTab = AppTab.ORDERS
             )
@@ -506,6 +570,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                     "&total_sum=" + receipt.totalSum +
                     "&commission_sum=" + receipt.commissionSum
                 httpPost("complete_order.php", postData)
+                fetchOrdersAndProfile(initialLoad = true)
                 startOrdersPolling()
             } catch (_: Exception) {
                 startOrdersPolling()

@@ -35,6 +35,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -135,7 +136,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 distanceKm = distanceKm,
                 totalWaitSeconds = totalWaitSeconds,
                 waitExtraSum = waitExtraSum,
-                currentFareSum = currentFareSum,
+                currentFareSum = if (state.activeOrder != null) state.currentFareSum else currentFareSum,
                 driverLat = lat,
                 driverLng = lng,
                 orders = updatedOrders
@@ -161,6 +162,44 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
             order.copy(approxDistanceKm = km)
         }.sortedBy { it.approxDistanceKm }
     }
+
+    private fun computeFareBreakdown(
+        order: TaxiOrder,
+        tariff: AdminTariff,
+        distanceKm: Double,
+        waitSeconds: Int
+    ): FareBreakdown {
+        val minFare = max(order.baseOrderSum, tariff.minFare)
+        val billableMinutes = if (waitSeconds > tariff.freeWaitSeconds) {
+            ((waitSeconds - tariff.freeWaitSeconds + 59) / 60)
+        } else {
+            0
+        }
+        val waitSum = billableMinutes * tariff.perWaitMinuteRate
+        val distanceSum = (distanceKm * tariff.perKmRate).roundToInt().toLong()
+        val grossSum = minFare + waitSum + distanceSum
+        val commissionSum = (grossSum * tariff.commissionPercent) / 100L
+        // Jami summa = minimalka + kutish vaqti + masofa - komissiya
+        val netTotalSum = max(0L, grossSum - commissionSum)
+
+        return FareBreakdown(
+            minFare = minFare,
+            billableMinutes = billableMinutes,
+            waitSum = waitSum,
+            distanceSum = distanceSum,
+            commissionSum = commissionSum,
+            netTotalSum = netTotalSum
+        )
+    }
+
+    private data class FareBreakdown(
+        val minFare: Long,
+        val billableMinutes: Int,
+        val waitSum: Long,
+        val distanceSum: Long,
+        val commissionSum: Long,
+        val netTotalSum: Long
+    )
 
     private fun playOrderAlertSound() {
         val state = _uiState.value
@@ -228,7 +267,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        statusMessage = "Aloqa xatosi (${e.javaClass.simpleName}): ${e.localizedMessage ?: "noma'lum"}"
+                        statusMessage = "Aloqa xatosi (${e.javaClass.simpleName}):${e.localizedMessage ?: "noma'lum"}"
                     )
                 }
             }
@@ -309,16 +348,21 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                     dailyCount = eObj.optInt("daily_count", 0)
                 )
             } ?: _uiState.value.earnings
-            val history = profileJson.optJSONArray("completed_orders")?.let { parseReceipts(it) }
+            val serverHistory = profileJson.optJSONArray("completed_orders")?.let { parseReceipts(it) }
                 ?: _uiState.value.completedOrders
 
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val mergedHistory = if (serverHistory.size >= state.completedOrders.size) {
+                    serverHistory
+                } else {
+                    state.completedOrders
+                }
+                state.copy(
                     tariff = tariff,
                     orders = orders,
                     driver = driver,
                     earnings = earnings,
-                    completedOrders = history
+                    completedOrders = mergedHistory
                 )
             }
         } catch (_: Exception) {
@@ -352,6 +396,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
+                val initialBreakdown = computeFareBreakdown(order, state.tariff, 0.0, 0)
                 pollJob?.cancel()
                 _uiState.update {
                     it.copy(
@@ -365,7 +410,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                         distanceKm = 0.0,
                         totalWaitSeconds = 0,
                         waitExtraSum = 0L,
-                        currentFareSum = order.baseOrderSum,
+                        currentFareSum = initialBreakdown.netTotalSum,
                         lastReceipt = null
                     )
                 }
@@ -385,14 +430,14 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         val order = state.activeOrder ?: return
         if (state.tripStage != TripStage.ACCEPTED) return
 
-        val startSum = max(order.baseOrderSum, state.tariff.minFare)
+        val breakdown = computeFareBreakdown(order, state.tariff, state.distanceKm, state.totalWaitSeconds)
         _uiState.update {
             it.copy(
                 tripStage = TripStage.ARRIVED_IDLE,
                 isDrivingActive = false,
                 isWaitButtonEnabled = true,
                 isWaitingNow = false,
-                currentFareSum = startSum
+                currentFareSum = breakdown.netTotalSum
             )
         }
     }
@@ -478,25 +523,14 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
     private fun recalculateFare(newDistanceKm: Double, newWaitSec: Int) {
         val state = _uiState.value
         val order = state.activeOrder ?: return
-        val tariff = state.tariff
-
-        val freeSec = tariff.freeWaitSeconds
-        val billableMinutes = if (newWaitSec > freeSec) {
-            ((newWaitSec - freeSec + 59) / 60)
-        } else {
-            0
-        }
-        val waitSum = billableMinutes * tariff.perWaitMinuteRate
-        val distanceSum = (newDistanceKm * tariff.perKmRate).roundToInt().toLong()
-        val basePart = max(order.baseOrderSum, tariff.minFare)
-        val total = basePart + distanceSum + waitSum
+        val breakdown = computeFareBreakdown(order, state.tariff, newDistanceKm, newWaitSec)
 
         _uiState.update {
             it.copy(
                 distanceKm = newDistanceKm,
                 totalWaitSeconds = newWaitSec,
-                waitExtraSum = waitSum,
-                currentFareSum = total
+                waitExtraSum = breakdown.waitSum,
+                currentFareSum = breakdown.netTotalSum
             )
         }
     }
@@ -506,38 +540,31 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         val order = state.activeOrder ?: return
         tickerJob?.cancel()
 
-        val tariff = state.tariff
-        val billableMinutes = if (state.totalWaitSeconds > tariff.freeWaitSeconds) {
-            ((state.totalWaitSeconds - tariff.freeWaitSeconds + 59) / 60)
-        } else {
-            0
-        }
-        val distanceSum = (state.distanceKm * tariff.perKmRate).roundToInt().toLong()
-        val totalFare = state.currentFareSum
-        val commission = (totalFare * tariff.commissionPercent) / 100L
+        val breakdown = computeFareBreakdown(order, state.tariff, state.distanceKm, state.totalWaitSeconds)
         val timestamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
+        val uniqueReceiptId = "CHK-${order.id}-${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
 
         val receipt = TripReceipt(
-            id = "CHK-${System.currentTimeMillis()}",
+            id = uniqueReceiptId,
             orderId = order.id,
             routeText = order.pickupAddress,
             customerPhone = order.customerPhone,
             distanceKm = (state.distanceKm * 100.0).roundToInt() / 100.0,
             totalWaitSeconds = state.totalWaitSeconds,
-            billableWaitMinutes = billableMinutes,
-            waitExtraSum = state.waitExtraSum,
-            distanceSum = distanceSum,
-            totalSum = totalFare,
-            commissionSum = commission,
+            billableWaitMinutes = breakdown.billableMinutes,
+            waitExtraSum = breakdown.waitSum,
+            distanceSum = breakdown.distanceSum,
+            totalSum = breakdown.netTotalSum,
+            commissionSum = breakdown.commissionSum,
             createdAt = timestamp
         )
 
         val updatedHistory = listOf(receipt) + state.completedOrders
-        val updatedBalance = max(0L, state.driver.balance - commission)
+        val updatedBalance = max(0L, state.driver.balance - breakdown.commissionSum)
         val updatedEarnings = state.earnings.copy(
-            dailySum = state.earnings.dailySum + totalFare,
-            weeklySum = state.earnings.weeklySum + totalFare,
-            monthlySum = state.earnings.monthlySum + totalFare,
+            dailySum = state.earnings.dailySum + breakdown.netTotalSum,
+            weeklySum = state.earnings.weeklySum + breakdown.netTotalSum,
+            monthlySum = state.earnings.monthlySum + breakdown.netTotalSum,
             dailyCount = state.earnings.dailyCount + 1
         )
 
@@ -570,7 +597,6 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                     "&total_sum=" + receipt.totalSum +
                     "&commission_sum=" + receipt.commissionSum
                 httpPost("complete_order.php", postData)
-                fetchOrdersAndProfile(initialLoad = true)
                 startOrdersPolling()
             } catch (_: Exception) {
                 startOrdersPolling()
@@ -663,9 +689,15 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         val list = mutableListOf<TripReceipt>()
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i) ?: continue
+            val rawCode = r.optString("receipt_code", "")
+            val uniqueId = if (rawCode.isNotBlank()) {
+                "$rawCode-$i"
+            } else {
+                "CHK-${r.optInt("id")}-$i"
+            }
             list.add(
                 TripReceipt(
-                    id = r.optString("receipt_code", "CHK-${r.optInt("id")}"),
+                    id = uniqueId,
                     orderId = r.optInt("order_id", 0),
                     routeText = r.optString("route_text", ""),
                     customerPhone = r.optString("customer_phone", ""),

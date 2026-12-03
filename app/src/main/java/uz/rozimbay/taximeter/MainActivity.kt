@@ -43,13 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import uz.rozimbay.taximeter.model.AppTab
 import uz.rozimbay.taximeter.notifications.OrderNotifier
 import uz.rozimbay.taximeter.service.TaximeterForegroundService
@@ -62,7 +61,6 @@ import uz.rozimbay.taximeter.ui.OrdersScreen
 import uz.rozimbay.taximeter.ui.ProfileScreen
 import uz.rozimbay.taximeter.ui.ReceiptDialog
 import uz.rozimbay.taximeter.ui.TaxiPalette
-
 
 class MainActivity : ComponentActivity() {
 

@@ -6,6 +6,7 @@ import android.media.ToneGenerator
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uz.rozimbay.taximeter.model.AdminTariff
@@ -148,8 +150,11 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val postData = "plate_number=" + URLEncoder.encode(plate, "UTF-8") +
                     "&password=" + URLEncoder.encode(password, "UTF-8")
-                val response = httpPost("login.php", postData)
-                val json = JSONObject(response)
+                val rawResponse = httpPost("login.php", postData).trim()
+                val jsonStart = rawResponse.indexOf('{')
+                val jsonText = if (jsonStart >= 0) rawResponse.substring(jsonStart) else rawResponse
+                val json = JSONObject(jsonText)
+
                 if (!json.optBoolean("ok", false)) {
                     _uiState.update {
                         it.copy(
@@ -183,7 +188,7 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        statusMessage = "Server bilan aloqa xatosi: ${e.localizedMessage ?: ""}"
+                        statusMessage = "Aloqa xatosi (${e.javaClass.simpleName}): ${e.localizedMessage ?: "noma'lum"}"
                     )
                 }
             }
@@ -221,8 +226,9 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         val token = _uiState.value.authToken
         if (token.isBlank()) return
         try {
-            val raw = httpGet("orders.php?token=" + URLEncoder.encode(token, "UTF-8"))
-            val json = JSONObject(raw)
+            val raw = httpGet("orders.php?token=" + URLEncoder.encode(token, "UTF-8")).trim()
+            val jsonStart = raw.indexOf('{')
+            val json = JSONObject(if (jsonStart >= 0) raw.substring(jsonStart) else raw)
             if (!json.optBoolean("ok", false)) return
 
             val tariff = json.optJSONObject("tariff")?.let { parseTariff(it) } ?: _uiState.value.tariff
@@ -243,8 +249,9 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
 
-            val profileRaw = httpGet("profile.php?token=" + URLEncoder.encode(token, "UTF-8"))
-            val profileJson = JSONObject(profileRaw)
+            val profileRaw = httpGet("profile.php?token=" + URLEncoder.encode(token, "UTF-8")).trim()
+            val pStart = profileRaw.indexOf('{')
+            val profileJson = JSONObject(if (pStart >= 0) profileRaw.substring(pStart) else profileRaw)
             val driver = profileJson.optJSONObject("driver")?.let { parseDriver(it) } ?: _uiState.value.driver
             val history = profileJson.optJSONArray("completed_orders")?.let { parseReceipts(it) }
                 ?: _uiState.value.completedOrders
@@ -275,8 +282,9 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val postData = "token=" + URLEncoder.encode(state.authToken, "UTF-8") +
                     "&order_id=" + order.id
-                val res = httpPost("accept_order.php", postData)
-                val json = JSONObject(res)
+                val res = httpPost("accept_order.php", postData).trim()
+                val jStart = res.indexOf('{')
+                val json = JSONObject(if (jStart >= 0) res.substring(jStart) else res)
                 if (!json.optBoolean("ok", false)) {
                     _uiState.update {
                         it.copy(
@@ -519,8 +527,9 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
                 val postData = "token=" + URLEncoder.encode(_uiState.value.authToken, "UTF-8") +
                     "&old_password=" + URLEncoder.encode(oldPassword, "UTF-8") +
                     "&new_password=" + URLEncoder.encode(newPassword, "UTF-8")
-                val res = httpPost("change_password.php", postData)
-                val json = JSONObject(res)
+                val res = httpPost("change_password.php", postData).trim()
+                val jStart = res.indexOf('{')
+                val json = JSONObject(if (jStart >= 0) res.substring(jStart) else res)
                 if (json.optBoolean("ok", false)) {
                     _uiState.update {
                         it.copy(
@@ -609,30 +618,41 @@ class TaximeterViewModel(application: Application) : AndroidViewModel(applicatio
         return list
     }
 
-    private fun httpGet(endpoint: String): String {
+    private suspend fun httpGet(endpoint: String): String = withContext(Dispatchers.IO) {
         val url = URL(baseUrl + endpoint)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10000
-            readTimeout = 10000
+            connectTimeout = 12000
+            readTimeout = 12000
+            setRequestProperty("Accept", "application/json")
         }
-        return conn.inputStream.bufferedReader().use { it.readText() }
+        try {
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
-    private fun httpPost(endpoint: String, formBody: String): String {
+    private suspend fun httpPost(endpoint: String, formBody: String): String = withContext(Dispatchers.IO) {
         val url = URL(baseUrl + endpoint)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 10000
-            readTimeout = 10000
+            connectTimeout = 12000
+            readTimeout = 12000
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            setRequestProperty("Accept", "application/json")
         }
-        OutputStreamWriter(conn.outputStream, "UTF-8").use {
-            it.write(formBody)
-            it.flush()
+        try {
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(formBody)
+                writer.flush()
+            }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+        } finally {
+            conn.disconnect()
         }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        return BufferedReader(InputStreamReader(stream)).use { it.readText() }
     }
 }

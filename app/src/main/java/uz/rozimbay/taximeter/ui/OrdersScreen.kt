@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uz.rozimbay.taximeter.model.DriverProfile
 import uz.rozimbay.taximeter.model.TaxiOrder
+import java.util.Locale
 
 @Composable
 fun OrdersScreen(
@@ -51,7 +52,6 @@ fun OrdersScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Balans paneli
         Row(
             modifier = Modifier
                 .fillMaxWidth()

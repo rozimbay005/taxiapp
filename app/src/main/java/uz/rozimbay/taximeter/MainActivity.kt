@@ -97,6 +97,12 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
+    val gpsResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) {
+        gpsEnabled = LocationGuard.isGpsEnabled(context)
+    }
+
     val initialPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -112,6 +118,16 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
             OrderNotifier.ensureChannel(context)
         }
 
+        if (locGranted && !gpsEnabled && activity != null) {
+            LocationGuard.promptEnableGps(
+                activity = activity,
+                resolutionLauncher = { senderReq ->
+                    gpsResolutionLauncher.launch(senderReq)
+                },
+                onFallbackSettings = {}
+            )
+        }
+
         if (locGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             !LocationGuard.hasBackgroundLocationPermission(context)
         ) {
@@ -119,13 +135,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         }
     }
 
-    val gpsResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) {
-        gpsEnabled = LocationGuard.isGpsEnabled(context)
-    }
-
-    // Ilovaga birinchi kirganida Lokatsiya + Bildirishnoma ruxsatlarini so'rash
     LaunchedEffect(Unit) {
         val permsToRequest = buildList {
             if (!LocationGuard.hasForegroundLocationPermission(context)) {
@@ -149,7 +158,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         }
     }
 
-    // Ilovaga qaytganda ruxsatlar va GPS holatini qayta tekshirish
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -162,7 +170,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Fon servisi hisob-kitoblarini UI bilan sinxronlash
     LaunchedEffect(liveServiceState) {
         if (uiState.activeOrder != null && liveServiceState.isServiceRunning) {
             viewModel.syncFromBackgroundService(
@@ -174,14 +181,12 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         }
     }
 
-    // Xabarlarni ko'rsatish
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearMessage()
     }
 
-    // 1-bosqich: Lokatsiya yoki Bildirishnoma ruxsati berilmagan bo'lsa
     if (!hasLocationPerm || !hasNotificationPerm) {
         PermissionGateScreen(
             hasLocation = hasLocationPerm,
@@ -203,7 +208,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         return
     }
 
-    // 2-bosqich: GPS o'chirilgan bo'lsa yoqishni majburiy talab qilish
     if (!gpsEnabled) {
         GpsRequiredScreen(
             onEnableGps = {
@@ -221,7 +225,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         return
     }
 
-    // 3-bosqich: Kirish ekrani
     if (!uiState.isLoggedIn) {
         LoginScreen(
             isLoading = uiState.isLoading,
@@ -233,7 +236,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         return
     }
 
-    // Yakunlangan safar cheki
     uiState.lastReceipt?.let { receipt ->
         ReceiptDialog(
             receipt = receipt,
@@ -241,12 +243,10 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         )
     }
 
-    // 4-bosqich: Asosiy ishchi ekran
     Scaffold(
         containerColor = TaxiPalette.BgDark,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            // Buyurtma qabul qilinganda buyurtmalar menyusi to'liq faol buyurtma menyusiga o'zgaradi
             if (uiState.activeOrder == null) {
                 NavigationBar(
                     containerColor = TaxiPalette.CardBg,

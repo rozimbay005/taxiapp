@@ -19,22 +19,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,15 +46,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uz.rozimbay.taximeter.model.DriverProfile
+import uz.rozimbay.taximeter.model.EarningsSummary
 import uz.rozimbay.taximeter.model.TripReceipt
+import java.util.Locale
 
 @Composable
 fun ProfileScreen(
     driver: DriverProfile,
+    earnings: EarningsSummary,
     completedOrders: List<TripReceipt>,
     showMyOrdersScreen: Boolean,
     showPasswordDialog: Boolean,
@@ -63,12 +64,12 @@ fun ProfileScreen(
     onOpenMyOrders: (Boolean) -> Unit,
     onOpenPasswordDialog: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
-    onChangePassword: (oldPass: String, newPass: String) -> Unit,
+    onChangePassword: (String, String) -> Unit,
     onLogout: () -> Unit
 ) {
     if (showMyOrdersScreen) {
-        MyCompletedOrdersView(
-            orders = completedOrders,
+        CompletedOrdersHistoryScreen(
+            completedOrders = completedOrders,
             onBack = { onOpenMyOrders(false) }
         )
         return
@@ -85,10 +86,16 @@ fun ProfileScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(TaxiPalette.BgDark)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Balans kartasi
+        Text(
+            text = "Haydovchi Profili",
+            color = TaxiPalette.TextPrimary,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -96,92 +103,116 @@ fun ProfileScreen(
                 .background(TaxiPalette.CardBg)
                 .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(16.dp))
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Text(
+                text = driver.fullName.ifBlank { "Haydovchi" },
+                color = TaxiPalette.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DirectionsCar,
+                    contentDescription = null,
+                    tint = TaxiPalette.Sky,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "${driver.carModel} • ${driver.plateNumber}",
+                    color = TaxiPalette.TextMuted,
+                    fontSize = 14.sp
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AccountBalanceWallet,
                     contentDescription = null,
-                    tint = TaxiPalette.Emerald
+                    tint = TaxiPalette.Emerald,
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Buyurtmalar balansi",
-                    color = TaxiPalette.TextMuted,
-                    fontSize = 13.sp
+                    text = "Buyurtmalar balansi: ${formatSum(driver.balance)}",
+                    color = TaxiPalette.Emerald,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
                 )
             }
-            Text(
-                text = formatSum(driver.balance),
-                color = TaxiPalette.Emerald,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
         }
 
-        // Haydovchi haqida ma'lumotlar
+        // Kunlik, Haftalik va Oylik tushumlar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(TaxiPalette.CardBg)
                 .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Text(
+                text = "Tushumlar statistikasi",
+                color = TaxiPalette.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
-                    contentDescription = null,
-                    tint = TaxiPalette.Sky
+                EarningsStatCard(
+                    label = "Kunlik (${earnings.dailyCount})",
+                    amount = earnings.dailySum,
+                    accent = TaxiPalette.Emerald,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = "Haydovchi haqida ma'lumotlar",
-                    color = TaxiPalette.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                EarningsStatCard(
+                    label = "Haftalik",
+                    amount = earnings.weeklySum,
+                    accent = TaxiPalette.Sky,
+                    modifier = Modifier.weight(1f)
+                )
+                EarningsStatCard(
+                    label = "Oylik",
+                    amount = earnings.monthlySum,
+                    accent = TaxiPalette.Amber,
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Text(
-                text = "Ism: ${driver.fullName.ifBlank { "Haydovchi" }}",
-                color = TaxiPalette.TextMuted,
-                fontSize = 13.sp
-            )
-            Text(
-                text = "Mashina raqami: ${driver.plateNumber} (${driver.carModel})",
-                color = TaxiPalette.TextMuted,
-                fontSize = 13.sp
-            )
-            Text(
-                text = "Telefon: ${driver.phone}",
-                color = TaxiPalette.TextMuted,
-                fontSize = 13.sp
-            )
         }
 
-        // Mening buyurtmalarim tugmasi (bosilganda ro'yxat ochiladi)
-        ProfileMenuTile(
+        ProfileActionRow(
             icon = Icons.Rounded.History,
             title = "Mening buyurtmalarim",
-            subtitle = "${completedOrders.size} ta bajarilgan buyurtma",
-            accent = TaxiPalette.Amber,
+            subtitle = "${completedOrders.size} ta yakunlangan safar",
             onClick = { onOpenMyOrders(true) }
         )
 
-        // Bildirishnoma tugmasi
+        ProfileActionRow(
+            icon = Icons.Rounded.Lock,
+            title = "Parolni o'zgartirish",
+            subtitle = "Kabinet parolini yangilash",
+            onClick = { onOpenPasswordDialog(true) }
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(TaxiPalette.CardBg)
-                .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(16.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -190,36 +221,35 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Notifications,
+                    imageVector = Icons.Rounded.NotificationsActive,
                     contentDescription = null,
-                    tint = TaxiPalette.Sky
+                    tint = TaxiPalette.Amber,
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Bildirishnoma",
+                    text = "Bildirishnoma va signal",
                     color = TaxiPalette.TextPrimary,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
             Switch(
                 checked = notificationsEnabled,
                 onCheckedChange = onToggleNotifications,
-                colors = SwitchDefaults.colors(checkedTrackColor = TaxiPalette.Emerald)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF07090E),
+                    checkedTrackColor = TaxiPalette.Emerald
+                )
             )
         }
 
-        // Sozlamalar (faqat parolni o'zgartirish)
-        ProfileMenuTile(
-            icon = Icons.Rounded.Key,
-            title = "Sozlamalar",
-            subtitle = "Faqat parolni o'zgartirish",
-            accent = TaxiPalette.Emerald,
-            onClick = { onOpenPasswordDialog(true) }
-        )
-
-        OutlinedButton(
+        Button(
             onClick = onLogout,
             shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = TaxiPalette.Crimson.copy(alpha = 0.18f),
+                contentColor = TaxiPalette.Crimson
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
@@ -227,52 +257,75 @@ fun ProfileScreen(
             Icon(
                 imageVector = Icons.Rounded.Logout,
                 contentDescription = null,
-                tint = TaxiPalette.Crimson,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.padding(end = 8.dp)
             )
-            Text(
-                text = "Hisobdan chiqish",
-                color = TaxiPalette.Crimson,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 6.dp)
-            )
+            Text("Hisobdan chiqish", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-private fun ProfileMenuTile(
+private fun EarningsStatCard(
+    label: String,
+    amount: Long,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(TaxiPalette.CardElevated)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            color = TaxiPalette.TextMuted,
+            fontSize = 11.sp
+        )
+        Text(
+            text = formatSum(amount),
+            color = accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+private fun ProfileActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    accent: Color,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(TaxiPalette.CardBg)
-            .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(16.dp))
+            .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accent
+                tint = TaxiPalette.Sky,
+                modifier = Modifier.size(20.dp)
             )
             Column {
                 Text(
                     text = title,
                     color = TaxiPalette.TextPrimary,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
@@ -291,16 +344,16 @@ private fun ProfileMenuTile(
 }
 
 @Composable
-private fun MyCompletedOrdersView(
-    orders: List<TripReceipt>,
+private fun CompletedOrdersHistoryScreen(
+    completedOrders: List<TripReceipt>,
     onBack: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TaxiPalette.BgDark)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -321,20 +374,29 @@ private fun MyCompletedOrdersView(
             )
         }
 
-        if (orders.isEmpty()) {
-            Text(
-                text = "Hali bajarilgan buyurtmalar yo'q.",
-                color = TaxiPalette.TextMuted,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(16.dp)
-            )
+        if (completedOrders.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TaxiPalette.CardBg)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "Hali yakunlangan buyurtmalar yo'q",
+                    color = TaxiPalette.TextMuted,
+                    fontSize = 14.sp
+                )
+            }
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(orders, key = { it.id }) { item ->
+                items(completedOrders, key = { it.id }) { item ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -342,7 +404,7 @@ private fun MyCompletedOrdersView(
                             .background(TaxiPalette.CardBg)
                             .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(14.dp))
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -367,15 +429,14 @@ private fun MyCompletedOrdersView(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Masofa: ${formatKm(item.distanceKm)} • Kutish: ${formatSecondsMmSs(item.totalWaitSeconds)}",
-                            color = TaxiPalette.Sky,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
+                            text = "Masofa: ${String.format(Locale.US, "%.2f km", item.distanceKm)} • Kutish: ${formatSecondsMmSs(item.totalWaitSeconds)}",
+                            color = TaxiPalette.TextMuted,
+                            fontSize = 12.sp
                         )
                         Text(
-                            text = "Summa: ${formatSum(item.totalSum)}",
+                            text = "Jami summa: ${formatSum(item.totalSum)}",
                             color = TaxiPalette.Emerald,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
@@ -389,7 +450,7 @@ private fun MyCompletedOrdersView(
 @Composable
 private fun ChangePasswordDialog(
     onDismiss: () -> Unit,
-    onConfirm: (oldPass: String, newPass: String) -> Unit
+    onConfirm: (String, String) -> Unit
 ) {
     var oldPass by remember { mutableStateOf("") }
     var newPass by remember { mutableStateOf("") }
@@ -397,56 +458,32 @@ private fun ChangePasswordDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TaxiPalette.CardBg,
-        title = {
-            Text(
-                text = "Parolni o'zgartirish",
-                color = TaxiPalette.TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
+        titleContentColor = TaxiPalette.TextPrimary,
+        textContentColor = TaxiPalette.TextPrimary,
+        title = { Text("Parolni o'zgartirish", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = oldPass,
                     onValueChange = { oldPass = it },
-                    label = { Text("Joriy parol") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TaxiPalette.TextPrimary,
-                        unfocusedTextColor = TaxiPalette.TextPrimary,
-                        focusedBorderColor = TaxiPalette.Emerald,
-                        unfocusedBorderColor = TaxiPalette.BorderSubtle
-                    )
+                    label = { Text("Eski parol") },
+                    singleLine = true
                 )
                 OutlinedTextField(
                     value = newPass,
                     onValueChange = { newPass = it },
                     label = { Text("Yangi parol") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TaxiPalette.TextPrimary,
-                        unfocusedTextColor = TaxiPalette.TextPrimary,
-                        focusedBorderColor = TaxiPalette.Emerald,
-                        unfocusedBorderColor = TaxiPalette.BorderSubtle
-                    )
+                    singleLine = true
                 )
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirm(oldPass, newPass) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TaxiPalette.Emerald,
-                    contentColor = Color(0xFF07090E)
-                )
-            ) {
-                Text("Saqlash", fontWeight = FontWeight.Bold)
+            TextButton(onClick = { onConfirm(oldPass, newPass) }) {
+                Text("Saqlash", color = TaxiPalette.Emerald, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss) {
                 Text("Bekor qilish", color = TaxiPalette.TextMuted)
             }
         }

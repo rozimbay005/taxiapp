@@ -170,13 +170,31 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Login bo'lgandan keyin haydovchining joriy GPS nuqtasini olib turish uchun fon xizmatini ishga tushirish
+    LaunchedEffect(uiState.isLoggedIn) {
+        if (uiState.isLoggedIn && uiState.activeOrder == null) {
+            TaximeterForegroundService.startOrUpdate(
+                context = context,
+                baseFare = uiState.tariff.minFare,
+                perKmRate = uiState.tariff.perKmRate,
+                freeWaitSeconds = uiState.tariff.freeWaitSeconds,
+                perWaitMinuteRate = uiState.tariff.perWaitMinuteRate,
+                isDriving = false,
+                isWaiting = false,
+                resetTrip = false
+            )
+        }
+    }
+
     LaunchedEffect(liveServiceState) {
-        if (uiState.activeOrder != null && liveServiceState.isServiceRunning) {
+        if (liveServiceState.isServiceRunning) {
             viewModel.syncFromBackgroundService(
                 distanceKm = liveServiceState.distanceKm,
                 totalWaitSeconds = liveServiceState.totalWaitSeconds,
                 waitExtraSum = liveServiceState.waitExtraSum,
-                currentFareSum = liveServiceState.currentFareSum
+                currentFareSum = liveServiceState.currentFareSum,
+                driverLat = liveServiceState.lastLat,
+                driverLng = liveServiceState.lastLng
             )
         }
     }
@@ -382,6 +400,7 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
                     AppTab.PROFILE -> {
                         ProfileScreen(
                             driver = uiState.driver,
+                            earnings = uiState.earnings,
                             completedOrders = uiState.completedOrders,
                             showMyOrdersScreen = uiState.showMyOrdersScreen,
                             showPasswordDialog = uiState.showPasswordDialog,

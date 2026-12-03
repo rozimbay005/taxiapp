@@ -74,7 +74,11 @@ fun ActiveTripScreen(
     val drivenPath = remember(order.id) { mutableStateListOf<Pair<Double, Double>>() }
 
     LaunchedEffect(tripStage, driverLat, driverLng) {
-        if (tripStage == TripStage.ARRIVED_IDLE || tripStage == TripStage.WAITING || tripStage == TripStage.DRIVING) {
+        if (
+            tripStage == TripStage.ARRIVED_IDLE ||
+            tripStage == TripStage.WAITING ||
+            tripStage == TripStage.DRIVING
+        ) {
             val lat = driverLat ?: order.pickupLat
             val lng = driverLng ?: order.pickupLng
             val last = drivenPath.lastOrNull()
@@ -314,84 +318,228 @@ private fun LiveTripLeafletMap(
     drivenPointsJson: String
 ) {
     val context = LocalContext.current
+
     val webView = remember {
         WebView(context).apply {
             setBackgroundColor(AndroidColor.parseColor("#0F172A"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
+            settings.allowContentAccess = true
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) TaximeterPro/1.0"
-            webViewClient = WebViewClient()
+            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+
             webChromeClient = WebChromeClient()
-            loadDataWithBaseURL(
-                "https://openstreetmap.org/",
-                """
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    view?.evaluateJavascript(
+                        "if(window.refreshSize){window.refreshSize();}if(window.updateMapState){window.updateMapState($driverLat,$driverLng,$pickupLat,$pickupLng,$hasArrived,$drivenPointsJson);}",
+                        null
+                    )
+                }
+            }
+
+            val html = """
                 <!doctype html>
                 <html>
                 <head>
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+                  <meta charset="utf-8">
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
                   <style>
-                    html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#0F172A; }
-                    .info-bar {
-                      position:fixed; left:8px; bottom:8px; z-index:999;
-                      background:rgba(15,23,42,0.88); color:#E2E8F0;
-                      padding:5px 9px; border-radius:8px; font-family:monospace; font-size:11px;
-                      border:1px solid #334155;
+                    * { box-sizing: border-box; }
+                    html, body { margin:0; padding:0; width:100%; height:100%; background:#0F172A; overflow:hidden; }
+                    #map { position:fixed; inset:0; width:100%; height:100%; z-index:1; background:#0F172A; }
+                    #fallbackCanvas { position:fixed; inset:0; width:100%; height:100%; z-index:2; display:none; }
+                    .hud {
+                      position:fixed; left:8px; right:8px; bottom:8px; z-index:10;
+                      display:flex; justify-content:space-between; align-items:center; gap:8px;
+                      background:rgba(15,23,42,0.92); color:#F8FAFC;
+                      padding:6px 10px; border-radius:10px; border:1px solid #334155;
+                      font-family:monospace; font-size:11px;
                     }
+                    .legend { display:flex; align-items:center; gap:10px; }
+                    .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:4px; }
                   </style>
                 </head>
                 <body>
                   <div id="map"></div>
-                  <div id="coordsInfo" class="info-bar">GPS: $driverLat, $driverLng</div>
-                  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+                  <canvas id="fallbackCanvas"></canvas>
+                  <div class="hud">
+                    <span id="statusText">Xarita yuklanmoqda...</span>
+                    <div class="legend">
+                      <span><i class="dot" style="background:#38BDF8;"></i>GPS</span>
+                      <span><i class="dot" style="background:#F59E0B;"></i>Mijoz</span>
+                      <span><i class="dot" style="background:#10B981;"></i>Yo'l</span>
+                    </div>
+                  </div>
+
+                  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
                   <script>
-                    let map = null, driverMarker = null, pickupMarker = null, approachLine = null, drivenLine = null;
-                    try {
-                      map = L.map('map', { zoomControl: false }).setView([$driverLat, $driverLng], 15);
-                      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                        maxZoom: 19
-                      }).addTo(map);
-                      driverMarker = L.circleMarker([$driverLat, $driverLng], {
-                        radius: 8, color: '#38BDF8', fillColor: '#38BDF8', fillOpacity: 1
-                      }).addTo(map);
-                      pickupMarker = L.circleMarker([$pickupLat, $pickupLng], {
-                        radius: 8, color: '#F59E0B', fillColor: '#F59E0B', fillOpacity: 1
-                      }).addTo(map);
-                      approachLine = L.polyline([], { color: '#38BDF8', weight: 4, dashArray: '6,6' }).addTo(map);
-                      drivenLine = L.polyline([], { color: '#10B981', weight: 5 }).addTo(map);
-                    } catch (e) {
-                      document.getElementById('coordsInfo').textContent = 'Xarita rejimi: ' + e.message;
+                    let curState = {
+                      dLat: $driverLat,
+                      dLng: $driverLng,
+                      pLat: $pickupLat,
+                      pLng: $pickupLng,
+                      arrived: $hasArrived,
+                      driven: $drivenPointsJson
+                    };
+
+                    let leafletMap = null;
+                    let driverMarker = null;
+                    let pickupMarker = null;
+                    let approachLine = null;
+                    let drivenLine = null;
+                    let useCanvasFallback = false;
+
+                    function renderCanvas() {
+                      const canvas = document.getElementById('fallbackCanvas');
+                      const mapEl = document.getElementById('map');
+                      if (!canvas) return;
+                      canvas.style.display = 'block';
+                      if (mapEl) mapEl.style.display = 'none';
+
+                      const w = canvas.width = window.innerWidth || 360;
+                      const h = canvas.height = window.innerHeight || 240;
+                      const ctx = canvas.getContext('2d');
+                      if (!ctx) return;
+
+                      ctx.fillStyle = '#0F172A';
+                      ctx.fillRect(0, 0, w, h);
+
+                      ctx.strokeStyle = '#1E293B';
+                      ctx.lineWidth = 1;
+                      for (let x = 0; x < w; x += 28) {
+                        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+                      }
+                      for (let y = 0; y < h; y += 28) {
+                        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+                      }
+
+                      const toPt = (lat, lng) => {
+                        const dx = (lng - curState.dLng) * 95000;
+                        const dy = (curState.dLat - lat) * 111000;
+                        return { x: w / 2 + dx, y: h / 2 + dy };
+                      };
+
+                      const dPt = toPt(curState.dLat, curState.dLng);
+                      const pPt = toPt(curState.pLat, curState.pLng);
+
+                      if (!curState.arrived) {
+                        ctx.save();
+                        ctx.setLineDash([6, 6]);
+                        ctx.strokeStyle = '#38BDF8';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.moveTo(dPt.x, dPt.y);
+                        ctx.lineTo(pPt.x, pPt.y);
+                        ctx.stroke();
+                        ctx.restore();
+                      } else if (Array.isArray(curState.driven) && curState.driven.length > 1) {
+                        ctx.strokeStyle = '#10B981';
+                        ctx.lineWidth = 4;
+                        ctx.beginPath();
+                        curState.driven.forEach((pt, idx) => {
+                          const c = toPt(pt[0], pt[1]);
+                          if (idx === 0) ctx.moveTo(c.x, c.y);
+                          else ctx.lineTo(c.x, c.y);
+                        });
+                        ctx.stroke();
+                      }
+
+                      ctx.fillStyle = '#F59E0B';
+                      ctx.beginPath();
+                      ctx.arc(pPt.x, pPt.y, 7, 0, Math.PI * 2);
+                      ctx.fill();
+
+                      ctx.fillStyle = '#38BDF8';
+                      ctx.beginPath();
+                      ctx.arc(dPt.x, dPt.y, 8, 0, Math.PI * 2);
+                      ctx.fill();
                     }
 
-                    window.updateMapState = function(dLat, dLng, pLat, pLng, arrived, drivenArr) {
-                      const badge = document.getElementById('coordsInfo');
-                      if (badge) {
-                        badge.textContent = arrived
-                          ? ('Yurish chizig\'i: ' + dLat.toFixed(5) + ', ' + dLng.toFixed(5))
-                          : ('Borish: ' + dLat.toFixed(5) + ', ' + dLng.toFixed(5) + ' -> ' + pLat.toFixed(5) + ', ' + pLng.toFixed(5));
+                    function initLeaflet() {
+                      if (typeof L === 'undefined') {
+                        useCanvasFallback = true;
+                        renderCanvas();
+                        return;
                       }
-                      if (!map) return;
+                      try {
+                        leafletMap = L.map('map', { zoomControl: false, attributionControl: false })
+                          .setView([curState.dLat, curState.dLng], 15);
+                        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                          maxZoom: 19
+                        }).addTo(leafletMap);
+
+                        driverMarker = L.circleMarker([curState.dLat, curState.dLng], {
+                          radius: 8, color: '#0F172A', weight: 2, fillColor: '#38BDF8', fillOpacity: 1
+                        }).addTo(leafletMap);
+
+                        pickupMarker = L.circleMarker([curState.pLat, curState.pLng], {
+                          radius: 8, color: '#0F172A', weight: 2, fillColor: '#F59E0B', fillOpacity: 1
+                        }).addTo(leafletMap);
+
+                        approachLine = L.polyline([], { color: '#38BDF8', weight: 4, dashArray: '6,6' }).addTo(leafletMap);
+                        drivenLine = L.polyline([], { color: '#10B981', weight: 5 }).addTo(leafletMap);
+                      } catch (e) {
+                        useCanvasFallback = true;
+                        renderCanvas();
+                      }
+                    }
+
+                    window.refreshSize = function() {
+                      if (leafletMap) {
+                        leafletMap.invalidateSize();
+                      } else if (useCanvasFallback) {
+                        renderCanvas();
+                      }
+                    };
+
+                    window.updateMapState = function(dLat, dLng, pLat, pLng, arrived, drivenArr) {
+                      curState = { dLat, dLng, pLat, pLng, arrived, driven: drivenArr };
+                      const hud = document.getElementById('statusText');
+                      if (hud) {
+                        hud.textContent = arrived
+                          ? ('Yurish chizigi • ' + Number(dLat).toFixed(4) + ', ' + Number(dLng).toFixed(4))
+                          : ('Borish yoli • ' + Number(dLat).toFixed(4) + ', ' + Number(dLng).toFixed(4));
+                      }
+
+                      if (useCanvasFallback || !leafletMap) {
+                        renderCanvas();
+                        return;
+                      }
+
+                      leafletMap.invalidateSize();
                       driverMarker.setLatLng([dLat, dLng]);
                       pickupMarker.setLatLng([pLat, pLng]);
+
                       if (!arrived) {
                         approachLine.setLatLngs([[dLat, dLng], [pLat, pLng]]);
                         drivenLine.setLatLngs([]);
                       } else {
                         approachLine.setLatLngs([]);
-                        drivenLine.setLatLngs(drivenArr);
+                        drivenLine.setLatLngs(Array.isArray(drivenArr) ? drivenArr : []);
                       }
-                      map.panTo([dLat, dLng]);
+                      leafletMap.panTo([dLat, dLng]);
                     };
+
+                    initLeaflet();
+                    setTimeout(() => {
+                      if (!leafletMap) {
+                        useCanvasFallback = true;
+                        renderCanvas();
+                      } else {
+                        leafletMap.invalidateSize();
+                      }
+                    }, 1200);
                   </script>
                 </body>
                 </html>
-                """.trimIndent(),
-                "text/html",
-                "UTF-8",
-                null
-            )
+            """.trimIndent()
+
+            loadDataWithBaseURL("https://openstreetmap.org/", html, "text/html", "UTF-8", null)
         }
     }
 
@@ -410,7 +558,7 @@ private fun LiveTripLeafletMap(
         factory = { webView },
         modifier = Modifier
             .fillMaxWidth()
-            .height(230.dp)
+            .height(240.dp)
             .clip(RoundedCornerShape(12.dp))
     )
 }

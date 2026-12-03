@@ -170,7 +170,6 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Login bo'lgandan keyin haydovchining joriy GPS nuqtasini olib turish uchun fon xizmatini ishga tushirish
     LaunchedEffect(uiState.isLoggedIn) {
         if (uiState.isLoggedIn && uiState.activeOrder == null) {
             TaximeterForegroundService.startOrUpdate(
@@ -327,6 +326,8 @@ private fun TaximeterAppRoot(viewModel: TaximeterViewModel) {
                     totalWaitSeconds = uiState.totalWaitSeconds,
                     waitExtraSum = uiState.waitExtraSum,
                     currentFareSum = uiState.currentFareSum,
+                    driverLat = uiState.driverLat,
+                    driverLng = uiState.driverLng,
                     onArrivedSlided = {
                         viewModel.onArrivedSlided()
                         val ord = uiState.activeOrder ?: return@ActiveTripScreen

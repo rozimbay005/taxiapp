@@ -3,19 +3,13 @@ package uz.rozimbay.taximeter.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -39,27 +32,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 
 object TaxiPalette {
     val BgDark = Color(0xFF07090E)
     val CardBg = Color(0xFF101522)
-    val CardElevated = Color(0xFF161D2E)
+    val CardElevated = Color(0xFF182032)
     val BorderSubtle = Color(0xFF1E293B)
     val TextPrimary = Color(0xFFF8FAFC)
     val TextMuted = Color(0xFF94A3B8)
     val Emerald = Color(0xFF10B981)
     val Amber = Color(0xFFF59E0B)
-    val Crimson = Color(0xFFEF4444)
     val Sky = Color(0xFF38BDF8)
+    val Crimson = Color(0xFFEF4444)
 }
 
 fun formatSum(amount: Long): String {
-    val formatter = NumberFormat.getNumberInstance(Locale.US)
-    val formatted = formatter.format(amount).replace(",", " ")
-    return "$formatted so'm"
+    val neg = amount < 0
+    val absVal = kotlin.math.abs(amount).toString()
+    val grouped = absVal.reversed().chunked(3).joinToString(" ").reversed()
+    return if (neg) "-$grouped so'm" else "$grouped so'm"
 }
 
 fun formatKm(km: Double): String {
@@ -74,147 +67,88 @@ fun formatSecondsMmSs(totalSeconds: Int): String {
 }
 
 @Composable
-fun MetricTile(
-    label: String,
-    value: String,
-    valueColor: Color,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    subText: String? = null
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(TaxiPalette.CardBg)
-            .border(1.dp, TaxiPalette.BorderSubtle, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = valueColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                color = TaxiPalette.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-        Text(
-            text = value,
-            color = valueColor,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-        if (subText != null) {
-            Text(
-                text = subText,
-                color = TaxiPalette.TextMuted,
-                fontSize = 11.sp
-            )
-        }
-    }
-}
-
-@Composable
-fun SlideToConfirmSlider(
-    title: String,
+fun SlideToConfirmBar(
+    text: String,
     accentColor: Color,
-    icon: ImageVector,
     onConfirmed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    var dragPx by remember(title) { mutableFloatStateOf(0f) }
-    var triggered by remember(title) { mutableFloatStateOf(0f) }
+    val trackHeight = 56.dp
+    val thumbSize = 46.dp
+    val horizontalPad = 5.dp
 
-    BoxWithConstraints(
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var triggered by remember { mutableFloatStateOf(0f) }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(trackHeight)
             .clip(RoundedCornerShape(16.dp))
-            .background(TaxiPalette.CardElevated)
-            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .padding(4.dp)
+            .background(TaxiPalette.CardBg)
+            .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .padding(horizontal = horizontalPad)
     ) {
-        val trackWidthPx = with(density) { maxWidth.toPx() }
-        val thumbSizePx = with(density) { 48.dp.toPx() }
-        val maxTravelPx = (trackWidthPx - thumbSizePx).coerceAtLeast(1f)
-        val progress = (dragPx / maxTravelPx).coerceIn(0f, 1f)
-
         Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .width(with(density) { (thumbSizePx + dragPx).coerceIn(thumbSizePx, trackWidthPx).toDp() })
-                .clip(RoundedCornerShape(12.dp))
-                .background(accentColor.copy(alpha = 0.22f))
-        )
-
-        Box(
-            modifier = Modifier.fillMaxSize(),
+                .fillMaxSize()
+                .padding(start = thumbSize + 8.dp, end = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = if (progress > 0.75f) "Bo'shating..." else title,
-                color = TaxiPalette.TextPrimary.copy(alpha = (1f - progress * 0.45f).coerceIn(0.3f, 1f)),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+                text = text,
+                color = TaxiPalette.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
             )
         }
 
         Box(
             modifier = Modifier
-                .offset { IntOffset(dragPx.roundToInt(), 0) }
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(accentColor)
-                .pointerInput(title) {
+                .fillMaxSize()
+                .pointerInput(triggered) {
+                    val maxSlidePx = (size.width - with(density) { (thumbSize + horizontalPad * 2).toPx() })
+                        .coerceAtLeast(1f)
                     detectHorizontalDragGestures(
+                        onDragStart = {
+                            if (triggered > 0.5f) triggered = 0f
+                        },
                         onDragEnd = {
-                            if (dragPx >= maxTravelPx * 0.78f && triggered == 0f) {
+                            if (dragPx >= maxSlidePx * 0.72f && triggered < 0.5f) {
                                 triggered = 1f
-                                dragPx = maxTravelPx
+                                dragPx = maxSlidePx
                                 onConfirmed()
-                                dragPx = 0f
-                                triggered = 0f
-                            } else {
-                                dragPx = 0f
                             }
+                            dragPx = 0f
+                            triggered = 0f
                         },
                         onDragCancel = {
                             dragPx = 0f
+                            triggered = 0f
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            dragPx = (dragPx + dragAmount).coerceIn(0f, maxTravelPx)
+                            dragPx = (dragPx + dragAmount).coerceIn(0f, maxSlidePx)
                         }
                     )
-                },
-            contentAlignment = Alignment.Center
+                }
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset(dragPx.roundToInt(), 0) }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(accentColor),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color(0xFF07090E),
-                    modifier = Modifier.size(18.dp)
-                )
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     tint = Color(0xFF07090E),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }
